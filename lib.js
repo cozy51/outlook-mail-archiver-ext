@@ -25,7 +25,7 @@ export function buildFilename({ sender, date, attachments, comment }) {
       year: "numeric", month: "2-digit", day: "2-digit",
       hour: "2-digit", minute: "2-digit", hourCycle: "h23"
     }).formatToParts(instant).reduce((all, item) => ({ ...all, [item.type]: item.value }), {}) : null;
-  const day = parts ? `${parts.year}${parts.month}${parts.day}` : "受信日不明";
+  const day = parts ? `${parts.year}-${parts.month}-${parts.day}` : "受信日不明";
   const time = parts ? `${parts.hour}${parts.minute}` : "時刻不明";
   // The clip marks a mail that carried files, so a folder listing answers "was
   // anything attached to this one" without opening the PDF. It reflects what

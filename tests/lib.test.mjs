@@ -10,21 +10,21 @@ import { CONFIDENT_SENDER_SCORE, cleanSenderName, isSenderLike, rankSenders } fr
 assert.equal(sanitizeFilenamePart('A/B: C*?'), "A-B- C--");
 // A sender such as "Ito Takeshi / 伊藤剛" must stay one readable field.
 assert.equal(sanitizeFilenamePart("Ito Takeshi / 伊藤剛"), "Ito Takeshi - 伊藤剛");
-assert.equal(buildFilename({ sender: "山田 太郎", date: new Date("2026-07-16T16:13:00+09:00"), subject: "RE: 進捗/報告" }), "📩_山田 太郎_20260716_0713.pdf");
-assert.equal(buildFilename({ sender: "渡邉 陽介", date: "2026-07-13 (月) 20:41", subject: "【依頼】確認" }), "📩_渡邉 陽介_20260713_2041.pdf");
+assert.equal(buildFilename({ sender: "山田 太郎", date: new Date("2026-07-16T16:13:00+09:00"), subject: "RE: 進捗/報告" }), "📩_山田 太郎_2026-07-16_0713.pdf");
+assert.equal(buildFilename({ sender: "渡邉 陽介", date: "2026-07-13 (月) 20:41", subject: "【依頼】確認" }), "📩_渡邉 陽介_2026-07-13_2041.pdf");
 assert.equal(parseMailDate("2026年7月13日 20:41").getMinutes(), 41);
 assert.equal(buildFilename({ sender: "山田", date: "", subject: "確認" }), "📩_山田_受信日不明_時刻不明.pdf");
 // The clip says the mail carried files, so a folder listing shows it without
 // the PDF being opened. An empty list is a mail with nothing attached.
 assert.equal(
   buildFilename({ sender: "犬飼 一富", date: "2026-07-13 (月) 11:49", subject: "RE: HU300 期末棚卸について", attachments: [{ name: "S36C-0i26071311400.pdf" }] }),
-  "📩📎_犬飼 一富_20260713_1149.pdf"
+  "📩📎_犬飼 一富_2026-07-13_1149.pdf"
 );
 assert.match(buildFilename({ sender: "山田", date: "", subject: "確認", attachments: [] }), /^📩_/);
 // The romanised "（Inukai,K.）" is left out of the file name so every sender
 // reads the same way in the folder listing.
-assert.equal(buildFilename({ sender: "犬飼 一富（Inukai,K.）", date: "2026-11-06 (金) 11:30" }), "📩_犬飼 一富_20261106_1130.pdf");
-assert.equal(buildFilename({ sender: "平田 洋規 (Hirata,H.)", date: "2026-11-06 (金) 18:00" }), "📩_平田 洋規_20261106_1800.pdf");
+assert.equal(buildFilename({ sender: "犬飼 一富（Inukai,K.）", date: "2026-11-06 (金) 11:30" }), "📩_犬飼 一富_2026-11-06_1130.pdf");
+assert.equal(buildFilename({ sender: "平田 洋規 (Hirata,H.)", date: "2026-11-06 (金) 18:00" }), "📩_平田 洋規_2026-11-06_1800.pdf");
 assert.equal(senderForFilename("大坪 邦弘"), "大坪 邦弘");
 assert.equal(senderForFilename("（Inukai,K.）"), "Inukai,K.");
 assert.equal(isSupportedOutlookUrl("https://outlook.cloud.microsoft/mail/deeplink/read/AAkALgAAAA?ItemID=AAkALg%2FA&exvsurl=1"), true);
@@ -333,7 +333,7 @@ assert.deepEqual(listAttachments({ entries: [] }), []);
 
 // Markdown is saved next to the PDF under the same name, so the two files of
 // one mail sort side by side.
-assert.equal(markdownFilename("📩📎_山田_20260713_2041.pdf"), "📩📎_山田_20260713_2041.md");
+assert.equal(markdownFilename("📩📎_山田_2026-07-13_2041.pdf"), "📩📎_山田_2026-07-13_2041.md");
 assert.equal(formatMailDate("2026-07-13 (月) 20:41"), "2026-07-13 (月) 20:41");
 assert.equal(formatMailDate(""), "不明");
 assert.equal(attachmentMark({ name: "仕様書.xlsx" }), "📊");
