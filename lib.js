@@ -63,6 +63,18 @@ export function describeAttachments(attachments, diagnostics = {}) {
   return `添付ファイル ${names.length}件の名前とリンクを${doc}に記載しました: ${names.slice(0, 3).join(" / ")}${rest}`;
 }
 
+// The popup closes itself once a save has nothing left to say. It stays open
+// when the user still has to act (the print dialog's instructions), or when
+// part of what was asked for did not happen and the message explains it.
+export function shouldClosePopupAfterSave(result) {
+  if (!result?.ok) return false;
+  if (result.printDialog) return false;
+  if (result.markdownError) return false;
+  const named = (result.attachments || []).some(item => String(item?.name || "").trim());
+  if (result.attachmentWells && !named) return false;
+  return true;
+}
+
 export function parseMailDate(value) {
   if (value instanceof Date) return Number.isNaN(value.valueOf()) ? null : value;
   const source = String(value || "").trim();

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { buildFilename, senderForFilename, describeAttachments, isSupportedOutlookUrl, normalizeSaveFormat, parseMailDate, sanitizeFilenamePart, selectOutlookTab, storedSaveFormat } from "../lib.js";
+import { buildFilename, senderForFilename, describeAttachments, shouldClosePopupAfterSave, isSupportedOutlookUrl, normalizeSaveFormat, parseMailDate, sanitizeFilenamePart, selectOutlookTab, storedSaveFormat } from "../lib.js";
 import { attachmentMark, buildMarkdownDocument, extractBodyMarkdown, formatMailDate, markdownDataUrl, markdownFilename } from "../markdown.js";
 import { buildPrintPageExpression } from "../print-page.js";
 import { attachmentLink, attachmentNameBeforeCommand, attachmentNameFrom, attachmentSubjectFrom, listAttachments } from "../attachments.js";
@@ -394,3 +394,11 @@ assert.match(describeAttachments([{ name: "a.pdf" }], { document: "Markdown" }),
 assert.match(describeAttachments([{ name: "a.pdf" }]), /をPDFに記載しました/);
 assert.match(describeAttachments([], { wells: 1, document: "Markdown" }), /Markdownに一覧は入っていません/);
 console.log("lib tests passed");
+
+// The popup closes on a clean save and stays open when something needs reading.
+assert.equal(shouldClosePopupAfterSave({ ok: true, filename: "a.pdf" }), true);
+assert.equal(shouldClosePopupAfterSave({ ok: true, markdownFilename: "a.md", attachments: [{ name: "x.pdf" }], attachmentWells: 1 }), true);
+assert.equal(shouldClosePopupAfterSave({ ok: false }), false);
+assert.equal(shouldClosePopupAfterSave({ ok: true, printDialog: true, filename: "a.pdf" }), false);
+assert.equal(shouldClosePopupAfterSave({ ok: true, filename: "a.pdf", markdownError: "失敗" }), false);
+assert.equal(shouldClosePopupAfterSave({ ok: true, filename: "a.pdf", attachments: [], attachmentWells: 1 }), false);

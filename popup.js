@@ -1,4 +1,4 @@
-import { describeAttachments, normalizeSaveFormat, storedSaveFormat } from "./lib.js";
+import { describeAttachments, shouldClosePopupAfterSave, normalizeSaveFormat, storedSaveFormat } from "./lib.js";
 
 const button = document.querySelector("#save");
 const status = document.querySelector("#status");
@@ -8,6 +8,7 @@ const hint = document.querySelector("#hint");
 const commentInput = document.querySelector("#comment");
 const formatRadios = [...document.querySelectorAll('input[name="format"]')];
 const FORMAT_KEY = "saveFormat";
+const CLOSE_DELAY_MS = 1200;
 const BUTTON_LABELS = {
   pdf: "📩 このメールを PDF 保存",
   markdown: "📩 このメールを Markdown 保存",
@@ -108,6 +109,11 @@ button.addEventListener("click", async () => {
       ? `Markdownを「ダウンロード」フォルダーへ保存しました: ${result.markdownFilename}`
       : result.markdownError ? `Markdownは保存できませんでした: ${result.markdownError}` : "";
     status.textContent = [saved, attachments, markdown].filter(Boolean).join("\n");
+    if (shouldClosePopupAfterSave(result)) {
+      // A moment to read "保存しました" before the popup goes away.
+      setTimeout(() => window.close(), CLOSE_DELAY_MS);
+      return;
+    }
   } catch (error) {
     status.className = "error";
     const message = error.message || "保存に失敗しました。";
