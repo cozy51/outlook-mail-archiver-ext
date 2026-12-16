@@ -106,20 +106,27 @@ export function outlookPrintMode(action, sourceUrl, attachments) {
     return "";
   };
 
-  const findReceivedDate = (searchRoot, body) => {
+  // subjectElement and subjectText keep the subject out of the search: a
+  // subject such as "2024/02/06(火) 13:00-15:00[変更管理]" is above the body
+  // and higher than the header, so it would otherwise win as the date.
+  const findReceivedDate = (searchRoot, body, subjectElement, subjectText) => {
     const bodyTop = body.getBoundingClientRect().top;
+    const normalize = value => String(value || "").replace(/\s+/g, " ").trim();
+    const subjectValue = normalize(subjectText);
     const datePattern = /\d{4}\s*(?:年|[-/.])\s*\d{1,2}\s*(?:月|[-/.])\s*\d{1,2}\s*日?(?:\s*\([^)]*\))?\s*T?\s*\d{1,2}\s*[:：]\s*\d{2}/;
     const candidates = [];
     for (const element of searchRoot.querySelectorAll('time, [data-testid*="date" i], [data-testid*="time" i], [title], [aria-label], span')) {
       const rect = element.getBoundingClientRect();
       if (!rect.width || !rect.height || rect.top >= bodyTop) continue;
+      if (subjectElement && (subjectElement.contains(element) || element.contains(subjectElement))) continue;
       const values = [
         element.getAttribute("datetime"),
         element.getAttribute("title"),
         element.getAttribute("aria-label"),
         elementText(element)
       ];
-      const value = values.find(candidate => datePattern.test(candidate || ""));
+      const value = values.find(candidate =>
+        datePattern.test(candidate || "") && !(subjectValue && normalize(candidate) === subjectValue));
       if (!value) continue;
       candidates.push({ value: value.match(datePattern)?.[0] || value, top: rect.top, left: rect.left });
     }
@@ -148,11 +155,12 @@ export function outlookPrintMode(action, sourceUrl, attachments) {
   if (!body) return { ok: false, error: "開いているメール本文を見つけられませんでした。メールを1通開いてから再実行してください。" };
 
   const container = body.closest('[data-testid="message-item"], [role="listitem"], article') || body.parentElement || body;
-  const subject = elementText(first([
+  const subjectElement = first([
     '[data-testid="message-subject"]', 'h1[title]',
     '[role="heading"][aria-level="2"]', '[role="heading"]'
-  ], root)) || document.title.replace(/^メール\s*-\s*/i, "");
-  const receivedDate = findReceivedDate(root, body);
+  ], root);
+  const subject = elementText(subjectElement) || document.title.replace(/^メール\s*-\s*/i, "");
+  const receivedDate = findReceivedDate(root, body, subjectElement, subject);
   const messageUrl = findMessageUrl(sourceUrl);
   if (!messageUrl) {
     return { ok: false, error: "開いているメールの個別URLを取得できませんでした。メール一覧で対象メールを選択してから再実行してください。" };
