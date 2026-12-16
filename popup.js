@@ -7,8 +7,14 @@ const pasteButton = document.querySelector("#paste");
 const hint = document.querySelector("#hint");
 const commentInput = document.querySelector("#comment");
 const formatRadios = [...document.querySelectorAll('input[name="format"]')];
+const noCommentCheckbox = document.querySelector("#no-comment");
+const commentHint = document.querySelector("#comment-hint");
 const FORMAT_KEY = "saveFormat";
+const NO_COMMENT_KEY = "noComment";
 const CLOSE_DELAY_MS = 1200;
+const AUTO_SAVE_DELAY_MS = 500;
+const COMMENT_HINT = "ファイル名の受信日時のあとに _コメント として入ります。";
+const NO_COMMENT_HINT = "コメントなしで保存します。開いてから約0.5秒後に自動で保存します。";
 const BUTTON_LABELS = {
   pdf: "📩 このメールを PDF 保存",
   markdown: "📩 このメールを Markdown 保存",
@@ -37,6 +43,23 @@ for (const radio of formatRadios) {
     chrome.storage.local.set({ [FORMAT_KEY]: format }).catch(() => {});
   });
 }
+
+// "コメント不要" is kept between uses too. Someone who never adds a comment
+// should not have to press the button either: the popup saves on its own.
+function showNoComment(noComment) {
+  noCommentCheckbox.checked = noComment;
+  commentInput.disabled = noComment;
+  commentHint.textContent = noComment ? NO_COMMENT_HINT : COMMENT_HINT;
+}
+
+const noCommentLoaded = chrome.storage.local.get(NO_COMMENT_KEY)
+  .then(stored => { showNoComment(stored[NO_COMMENT_KEY] === true); })
+  .catch(() => showNoComment(false));
+noCommentCheckbox.addEventListener("change", () => {
+  cancelAutoSave();
+  showNoComment(noCommentCheckbox.checked);
+  chrome.storage.local.set({ [NO_COMMENT_KEY]: noCommentCheckbox.checked }).catch(() => {});
+});
 
 // The manifest is the single source of truth for the version, so the heading
 // never drifts from what the browser actually installed.
@@ -69,7 +92,39 @@ async function detectSender() {
   }
 }
 
-detectSender();
+const popupOpenedAt = Date.now();
+let autoSaveCancelled = false;
+let autoSaveTimer = null;
+
+// Any sign that the user wants to do something by hand stops the automatic save,
+// so it never fires while they are correcting the sender or changing the format.
+function cancelAutoSave() {
+  autoSaveCancelled = true;
+  clearTimeout(autoSaveTimer);
+  if (status.dataset.autoSave) {
+    status.textContent = "";
+    delete status.dataset.autoSave;
+  }
+}
+
+for (const event of ["focus", "input"]) senderInput.addEventListener(event, cancelAutoSave);
+for (const radio of formatRadios) radio.addEventListener("change", cancelAutoSave);
+pasteButton.addEventListener("click", cancelAutoSave);
+
+// Waits for the sender, since saving needs it; the 0.5 s counts from opening
+// the popup, so a slow detection does not add to the wait.
+Promise.all([detectSender(), noCommentLoaded]).then(() => {
+  if (autoSaveCancelled || !noCommentCheckbox.checked || !senderInput.value.trim()) return;
+  status.className = "";
+  status.textContent = "コメント不要のため、まもなく自動で保存します…";
+  status.dataset.autoSave = "1";
+  const wait = Math.max(0, AUTO_SAVE_DELAY_MS - (Date.now() - popupOpenedAt));
+  autoSaveTimer = setTimeout(() => {
+    if (autoSaveCancelled || button.disabled) return;
+    delete status.dataset.autoSave;
+    button.click();
+  }, wait);
+});
 
 pasteButton.addEventListener("click", async () => {
   status.className = "";
@@ -86,6 +141,9 @@ pasteButton.addEventListener("click", async () => {
 });
 
 button.addEventListener("click", async () => {
+  autoSaveCancelled = true;
+  clearTimeout(autoSaveTimer);
+  delete status.dataset.autoSave;
   const senderName = senderInput.value.trim();
   if (!senderName) {
     status.className = "error";
@@ -98,7 +156,8 @@ button.addEventListener("click", async () => {
   const format = selectedFormat();
   status.textContent = format === "markdown" ? "Markdown を作成しています…" : "PDF を作成しています…";
   try {
-    const result = await chrome.runtime.sendMessage({ type: "save-current-mail", senderName, comment: commentInput.value.trim(), format });
+    const comment = noCommentCheckbox.checked ? "" : commentInput.value.trim();
+    const result = await chrome.runtime.sendMessage({ type: "save-current-mail", senderName, comment, format });
     if (!result.ok) throw new Error(result.error || "保存に失敗しました。");
     const saved = !result.filename ? ""
       : result.printDialog

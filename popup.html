@@ -12,8 +12,11 @@
     <input id="sender" type="text" placeholder="例: 山田 太郎 (Yamada,T.)" autocomplete="off">
     <button id="paste" type="button" title="クリップボードから貼り付け">貼り付け</button>
   </div>
-  <label for="comment">コメント<span class="optional">(任意)</span></label>
-  <p class="hint">ファイル名の受信日時のあとに _コメント として入ります。</p>
+  <div class="comment-head">
+    <label for="comment">コメント<span class="optional">(任意)</span></label>
+    <label class="no-comment"><input id="no-comment" type="checkbox"><span>コメント不要</span></label>
+  </div>
+  <p class="hint" id="comment-hint">ファイル名の受信日時のあとに _コメント として入ります。</p>
   <input id="comment" class="comment" type="text" placeholder="例: 要対応" autocomplete="off" maxlength="80">
   <fieldset class="formats">
     <legend>保存形式</legend>

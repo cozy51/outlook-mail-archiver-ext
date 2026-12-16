@@ -23,3 +23,8 @@ input:focus { border-color: #0f6cbd; outline: 2px solid #0f6cbd33; }
 .formats .hint { margin-top: 6px; }
 .optional { margin-left: 4px; font-size: 11px; font-weight: 400; color: #616161; }
 input.comment { display: block; width: 100%; margin-top: 7px; }
+.comment-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 18px; }
+.comment-head > label { margin-top: 0; }
+.no-comment { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 400; color: #424242; cursor: pointer; }
+.no-comment input { flex: 0 0 auto; width: 14px; height: 14px; margin: 0; padding: 0; accent-color: #0f6cbd; cursor: pointer; }
+input.comment:disabled { background: #f3f2f1; color: #a19f9d; cursor: not-allowed; }
