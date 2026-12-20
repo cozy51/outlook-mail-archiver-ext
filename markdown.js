@@ -7,7 +7,13 @@ import { parseMailDate } from "./lib.js";
 // copy of the mail's layout. Outlook writes one <div> (or <p class=MsoNormal>)
 // per line and an empty one between paragraphs, so lines are kept as hard line
 // breaks and the empty blocks become the paragraph gaps.
-export function extractBodyMarkdown() {
+//
+// With preserveFormatting, the colour and emphasis a sender gave on purpose
+// survive as well: what Markdown can say (bold, italic, strikethrough) is
+// written as Markdown, and only colour, highlight and underline become one
+// small <span> (or <u>) built here from an allowlist, never copied from the mail.
+export function extractBodyMarkdown(options) {
+  const preserve = options?.preserveFormatting === true;
   const WRAPPER_ID = "olm-pdf-document";
   const SKIP = new Set([
     "style", "script", "noscript", "template", "head", "title", "meta", "link",
@@ -52,6 +58,12 @@ export function extractBodyMarkdown() {
   const escapeText = value => value
     .replace(/\\(?=[!-/:-@[-`{-~])/g, "\\\\")
     .replace(/([*`])/g, "\\$1");
+  // Once HTML is written on purpose, text that only looks like a tag or an
+  // entity must not become one when the file is rendered.
+  const escapeMarkup = value => value
+    .replace(/[\uE000-\uE002]/g, "")
+    .replace(/<(?=[A-Za-z/!?])/g, "\\<")
+    .replace(/&(?=#?[A-Za-z0-9]+;)/g, "\\&");
   // A line of a mail that happens to start like Markdown syntax must stay text,
   // or a "- 項目" line would turn the rest of the paragraph into a list.
   const escapeLineStart = value => value
@@ -79,15 +91,245 @@ export function extractBodyMarkdown() {
   // text that starts and ends with a letter or digit is marked as bold.
   const canEmphasise = value => /^[\p{L}\p{N}]/u.test(value) && /[\p{L}\p{N}]$/u.test(value) && !value.includes("**");
 
+  // ---- Formatting kept on purpose (preserveFormatting) ----
+  // A styled stretch of text travels through the line as
+  // OPEN key MID text CLOSE and is written out once the line is complete,
+  // when its neighbours are known.
+  const OPEN = "\uE000", MID = "\uE001", CLOSE = "\uE002";
+  const computed = new Map();
+  const css = element => {
+    let style = computed.get(element);
+    if (!style) {
+      style = getComputedStyle(element);
+      computed.set(element, style);
+    }
+    return style;
+  };
+  let colourContext = null;
+  const toHex = value => {
+    const source = String(value || "").trim();
+    const rgb = source.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/i);
+    if (rgb) {
+      const alpha = rgb[4] === undefined ? 1 : Number(rgb[4]) / (rgb[5] ? 100 : 1);
+      if (!(alpha > 0)) return "";
+      return "#" + rgb.slice(1, 4).map(part => Math.round(Math.min(255, Number(part))).toString(16).padStart(2, "0")).join("");
+    }
+    const hex = source.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (hex) {
+      const digits = hex[1].length === 3 ? [...hex[1]].map(digit => digit + digit).join("") : hex[1];
+      return `#${digits.toLowerCase()}`;
+    }
+    // A colour name ("red") as Outlook keeps it in data-ogsc.
+    if (!/^[a-z]+$/i.test(source)) return "";
+    try {
+      colourContext = colourContext || document.createElement("canvas").getContext("2d");
+      colourContext.fillStyle = "#010203";
+      colourContext.fillStyle = source;
+      const named = colourContext.fillStyle;
+      return /^#[0-9a-f]{6}$/i.test(named) && named !== "#010203" ? named.toLowerCase() : "";
+    } catch {
+      return "";
+    }
+  };
+  const channels = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16));
+  // Black, near-black and white are what text is anyway, in either theme.
+  const isPlainText = hex => {
+    const values = channels(hex);
+    const high = Math.max(...values), low = Math.min(...values);
+    return high - low <= 16 && (high <= 0x40 || low >= 0xf0);
+  };
+  const isPlainBackground = hex => Math.min(...channels(hex)) >= 0xf0;
+  // The blues Outlook, Word and browsers paint links with: the archive's own
+  // link styling says the same thing.
+  const LINK_COLOURS = new Set(["#0000ff", "#0000ee", "#0563c1", "#0078d4", "#0066cc", "#1155cc", "#954f72", "#800080", "#551a8b", "#467886"]);
+  const rootColour = toHex(css(body).color);
+  let reference = body;
+  const withReference = (element, task) => {
+    const saved = reference;
+    reference = element;
+    try { return task(); } finally { reference = saved; }
+  };
+  // The colour a sender chose. Outlook's dark mode rewrites the colours it
+  // shows and keeps the originals in data-ogsc / data-ogac, which win. A colour
+  // set by a stylesheet shows as a change from the parent.
+  const textColour = start => {
+    const anchor = start.closest("a[href]");
+    const inLink = Boolean(anchor && body.contains(anchor));
+    for (let element = start; element && element !== body; element = element.parentElement) {
+      const original = element.getAttribute("data-ogsc") || element.getAttribute("data-ogac");
+      let value;
+      let declared = true;
+      if (original) {
+        value = toHex(original);
+      } else if (element.style?.color || (element.localName === "font" && element.hasAttribute("color"))) {
+        value = toHex(css(element).color);
+      } else if (element.parentElement && css(element).color !== css(element.parentElement).color) {
+        value = toHex(css(element).color);
+        declared = false;
+      } else {
+        continue;
+      }
+      if (!value || value === rootColour || isPlainText(value)) return "";
+      if (inLink && ((element === anchor && !declared) || LINK_COLOURS.has(value))) return "";
+      return value;
+    }
+    return "";
+  };
+  // Only an inline element marks text: a cell's or a block's background is
+  // layout, and layout is not kept.
+  const textBackground = start => {
+    for (let element = start; element && element !== body; element = element.parentElement) {
+      const display = css(element).display;
+      if (display !== "inline" && display !== "contents") return "";
+      const original = element.getAttribute("data-ogsb") || element.getAttribute("data-ogab");
+      const value = original ? toHex(original) : toHex(css(element).backgroundColor);
+      if (value) return isPlainBackground(value) ? "" : value;
+    }
+    return "";
+  };
+  const weight = element => {
+    const value = css(element).fontWeight;
+    return value === "bold" || value === "bolder" ? 700 : Number(value) || 400;
+  };
+  // Decorations are drawn from every ancestor but not inherited, so the
+  // chain is read. A link's own underline is what makes it a link.
+  const decorations = start => {
+    const inLink = Boolean(start.closest("a[href]"));
+    let underline = false, strike = false;
+    for (let element = start; element && element !== body; element = element.parentElement) {
+      const lines = css(element).textDecorationLine || css(element).textDecoration || "";
+      if (!inLink && /underline/.test(lines)) underline = true;
+      if (/line-through/.test(lines)) strike = true;
+    }
+    return { underline, strike };
+  };
+  // "" for text that looks like the rest of the mail.
+  const styleKey = element => {
+    if (!element) return "";
+    const bold = weight(element) >= 600 && weight(reference) < 600;
+    const italic = css(element).fontStyle !== "normal" && css(reference).fontStyle === "normal";
+    const { underline, strike } = decorations(element);
+    const colour = textColour(element);
+    const background = textBackground(element);
+    if (!bold && !italic && !underline && !strike && !colour && !background) return "";
+    return `${+bold}${+italic}${+strike}${+underline}|${colour}|${background}`;
+  };
+  const readKey = key => {
+    const [flags, colour, background] = key.split("|");
+    return { bold: flags[0] === "1", italic: flags[1] === "1", strike: flags[2] === "1", underline: flags[3] === "1", colour, background };
+  };
+  const tokensOf = value => {
+    const tokens = [];
+    let at = 0;
+    for (const match of value.matchAll(/\uE000([^\uE001]*)\uE001([^\uE002]*)\uE002/g)) {
+      if (match.index > at) tokens.push({ key: "", text: value.slice(at, match.index) });
+      tokens.push({ key: match[1], text: match[2] });
+      at = match.index + match[0].length;
+    }
+    if (at < value.length) tokens.push({ key: "", text: value.slice(at) });
+    return tokens;
+  };
+  // One run per stretch of one look: neighbouring runs of the same style and
+  // the spaces between them become one, so a styled phrase gets one tag.
+  const tidy = tokens => {
+    const source = tokens.map(token => token.key && !token.text.trim() ? { key: "", text: token.text } : token);
+    const merged = [];
+    for (let index = 0; index < source.length; index++) {
+      const token = source[index];
+      const last = merged[merged.length - 1];
+      if (last && last.key === token.key) {
+        last.text += token.text;
+      } else if (last && last.key && !token.key && !token.text.trim() && source[index + 1]?.key === last.key) {
+        last.text += token.text + source[index + 1].text;
+        index++;
+      } else {
+        merged.push({ ...token });
+      }
+    }
+    let afterSpace = true;
+    for (const token of merged) {
+      token.text = token.text.replace(/ {2,}/g, " ");
+      if (afterSpace) token.text = token.text.replace(/^ /, "");
+      if (token.text) afterSpace = token.text.endsWith(" ");
+    }
+    for (let index = merged.length - 1; index >= 0; index--) {
+      merged[index].text = merged[index].text.replace(/ +$/, "");
+      if (merged[index].text) break;
+    }
+    return merged.filter(token => token.text);
+  };
+  // CommonMark's flanking rules decide whether "**" opens or closes; Japanese
+  // text has no spaces, so a marker next to a 「」 or 。 can fail to render.
+  const PUNCTUATION = /[\p{P}\p{S}]/u;
+  const SPACE = /\s/u;
+  const opens = (before, after) => Boolean(after) && !SPACE.test(after) &&
+    (!PUNCTUATION.test(after) || !before || SPACE.test(before) || PUNCTUATION.test(before));
+  const closes = (before, after) => Boolean(before) && !SPACE.test(before) &&
+    (!PUNCTUATION.test(before) || !after || SPACE.test(after) || PUNCTUATION.test(after));
+  const first = value => Array.from(value)[0] || "";
+  const last = value => Array.from(value).pop() || "";
+  const fits = (before, core, after, mark) => before !== mark[0] && after !== mark[0] &&
+    !core.endsWith("\\") && opens(before, first(core)) && closes(last(core), after);
+  const needsTag = style => Boolean(style.colour || style.background || style.underline || (style.strike && (style.bold || style.italic)));
+  const styled = (style, core, before, after) => {
+    const emphasis = style.bold && style.italic ? "***" : style.bold ? "**" : style.italic ? "*" : "";
+    const strike = style.strike ? "~~" : "";
+    // Inside a tag the markers sit between ">" and "<", where they always work.
+    const marked = strike + emphasis + core + emphasis + strike;
+    const properties = [];
+    if (style.colour) properties.push(`color: ${style.colour}`);
+    if (style.background) properties.push(`background-color: ${style.background}`);
+    if (properties.length) {
+      if (style.underline) properties.push("text-decoration: underline");
+      return `<span style="${properties.join("; ")}">${marked}</span>`;
+    }
+    if (style.underline) return `<u>${marked}</u>`;
+    if (emphasis && strike) return `<s>${emphasis}${core}${emphasis}</s>`;
+    const mark = emphasis || strike;
+    if (fits(before, core, after, mark)) return mark + core + mark;
+    // 「重要」 is marked as 「**重要**」, which renders where **「重要」** does not.
+    const [, lead, inner, tail] = core.match(/^([\p{P}\p{S}]*)(.*?)([\p{P}\p{S}]*)$/su);
+    if (inner && fits(last(lead) || before, inner, first(tail) || after, mark)) return lead + mark + inner + mark + tail;
+    const tags = [style.strike && "s", style.bold && "b", style.italic && "i"].filter(Boolean);
+    return tags.map(tag => `<${tag}>`).join("") + core + tags.reverse().map(tag => `</${tag}>`).join("");
+  };
+  const firstOf = token => {
+    if (!token.key) return first(token.text);
+    if (token.text.startsWith(" ")) return " ";
+    const style = readKey(token.key);
+    if (needsTag(style)) return "<";
+    return style.strike ? "~" : "*";
+  };
+  const renderTokens = tokens => {
+    let out = "";
+    tokens.forEach((token, index) => {
+      if (!token.key) {
+        out += token.text;
+        return;
+      }
+      const [, lead, core, tail] = token.text.match(/^( *)(.*?)( *)$/s);
+      const next = tokens[index + 1];
+      out += lead + styled(readKey(token.key), core, lead ? " " : last(out), tail ? " " : next ? firstOf(next) : "") + tail;
+    });
+    return out;
+  };
+
   const render = root => {
     const blocks = [];
     let lines = [];
     let line = "";
     const endLine = () => {
-      const text = line.replace(/ {2,}/g, " ").replace(/^ +| +$/g, "");
+      let text, plain;
+      if (preserve && line.includes(OPEN)) {
+        const tokens = tidy(tokensOf(line));
+        plain = tokens.map(token => token.text).join("");
+        text = renderTokens(tokens);
+      } else {
+        text = plain = line.replace(/ {2,}/g, " ").replace(/^ +| +$/g, "");
+      }
       line = "";
-      if (!text) return false;
-      if (isRule(text)) {
+      if (!plain) return false;
+      if (isRule(plain)) {
         endParagraph();
         blocks.push("---");
       } else {
@@ -117,7 +359,13 @@ export function extractBodyMarkdown() {
 
     const visit = node => {
       if (node.nodeType === Node.TEXT_NODE) {
-        line += escapeText(collapse(node.data));
+        if (!preserve) {
+          line += escapeText(collapse(node.data));
+          return;
+        }
+        const text = escapeMarkup(escapeText(collapse(node.data)));
+        const key = text.trim() ? styleKey(node.parentElement) : "";
+        line += key ? `${OPEN}${key}${MID}${text}${CLOSE}` : text;
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE) return;
@@ -139,7 +387,7 @@ export function extractBodyMarkdown() {
           solid("---");
           return;
         case "h1": case "h2": case "h3": case "h4": case "h5": case "h6": {
-          const text = render(node).replace(/ {2}\n/g, " ").replace(/\n+/g, " ").trim();
+          const text = withReference(node, () => render(node)).replace(/ {2}\n/g, " ").replace(/\n+/g, " ").trim();
           // The document's own title and sections sit above the body's headings.
           if (text) solid(`${"#".repeat(Math.min(6, Number(tag[1]) + 2))} ${text}`);
           return;
@@ -179,6 +427,8 @@ export function extractBodyMarkdown() {
           return;
         }
         case "b": case "strong": {
+          // With formatting kept, the computed style decides, as for a span.
+          if (preserve) break;
           const segment = inline(node);
           if (segment === null) return;
           const [, lead, core, tail] = segment.match(/^( *)(.*?)( *)$/s);
@@ -228,7 +478,8 @@ export function extractBodyMarkdown() {
     // signatures are built from tables too, and those read better as lines.
     const renderTable = table => {
       if (table.querySelector("table")) return false;
-      const cell = element => render(element).replace(/ {2}\n/g, "<br>").replace(/\n+/g, "<br>").replace(/\|/g, "\\|").trim();
+      // A header cell is bold by itself; only what differs from it is marked.
+      const cell = element => withReference(element.localName === "th" ? element : reference, () => render(element)).replace(/ {2}\n/g, "<br>").replace(/\n+/g, "<br>").replace(/\|/g, "\\|").trim();
       let rows = [...table.rows]
         .filter(row => !hidden(row))
         .map(row => [...row.cells].map(cell));
