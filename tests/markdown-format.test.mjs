@@ -135,6 +135,14 @@ test("日本語の句読点・全角記号を含む強調", async () => {
   assert.equal(await convert(`<div>これは<b>「重要」</b>です。</div>`), "これは「**重要**」です。");
   assert.equal(await convert(`<div>本日中に<b>提出してください。</b>以上</div>`), "本日中に**提出してください**。以上");
   assert.equal(await convert(`<div><b>【至急】</b></div>`), "**【至急】**");
+  // A full-width space at the edge of the bold is whitespace to CommonMark,
+  // so it goes outside the marks (the date line of a real-world style mail).
+  assert.equal(
+    await convert(`<div><b><span style="color:red">2024/5/12(日)以降　</span></b>図面登録に関して</div>`),
+    `<span style="color: #ff0000">**2024/5/12(日)以降**</span>　図面登録に関して`
+  );
+  assert.equal(await convert(`<div>本日<b>　以降　</b>図面</div>`), "本日　**以降**　図面");
+  assert.equal(await convert(`<div>以降<b>&nbsp;重要&nbsp;</b>です</div>`), "以降 **重要** です");
   // Nothing left to mark but punctuation: a tag still says it is bold.
   assert.equal(await convert(`<div>注<b>※</b>参照</div>`), "注<b>※</b>参照");
   // With a span, the markers sit between > and < and render as they are.

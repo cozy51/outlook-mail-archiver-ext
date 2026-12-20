@@ -295,7 +295,7 @@ export function extractBodyMarkdown(options) {
   };
   const firstOf = token => {
     if (!token.key) return first(token.text);
-    if (token.text.startsWith(" ")) return " ";
+    if (/^\s/u.test(token.text)) return first(token.text);
     const style = readKey(token.key);
     if (needsTag(style)) return "<";
     return style.strike ? "~" : "*";
@@ -307,9 +307,11 @@ export function extractBodyMarkdown(options) {
         out += token.text;
         return;
       }
-      const [, lead, core, tail] = token.text.match(/^( *)(.*?)( *)$/s);
+      // Full-width spaces count as whitespace for CommonMark too: a "**" next
+      // to "　" would not close, so every kind of space stays outside the marks.
+      const [, lead, core, tail] = token.text.match(/^(\s*)(.*?)(\s*)$/su);
       const next = tokens[index + 1];
-      out += lead + styled(readKey(token.key), core, lead ? " " : last(out), tail ? " " : next ? firstOf(next) : "") + tail;
+      out += lead + styled(readKey(token.key), core, lead ? last(lead) : last(out), tail ? first(tail) : next ? firstOf(next) : "") + tail;
     });
     return out;
   };
