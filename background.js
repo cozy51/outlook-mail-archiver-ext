@@ -1,5 +1,5 @@
 import { listAttachments } from "./attachments.js";
-import { buildFilename, isSupportedOutlookUrl, normalizeSaveFormat, selectOutlookTab } from "./lib.js";
+import { PRESERVE_FORMATTING_KEY, buildFilename, isSupportedOutlookUrl, normalizeSaveFormat, selectOutlookTab, storedPreserveFormatting } from "./lib.js";
 import { buildMarkdownDocument, extractBodyMarkdown, markdownDataUrl, markdownFilename } from "./markdown.js";
 import { buildPrintPageExpression, outlookPrintMode } from "./print-page.js";
 import { collectAttachmentTiles } from "./scan-attachments.js";
@@ -50,11 +50,23 @@ async function readAttachments(tabId) {
 // Read before the print copy is placed, from the live message. A body that
 // cannot be read still leaves a Markdown file with the header and the
 // attachment list, and the PDF is never held back by it.
-async function readBodyMarkdown(tabId) {
+// The converter runs in the page with nothing of this module's scope, so the
+// setting travels as an argument of chrome.scripting.
+async function readPreserveFormatting(requested) {
+  if (typeof requested === "boolean") return requested;
+  try {
+    return storedPreserveFormatting(await chrome.storage.local.get(PRESERVE_FORMATTING_KEY));
+  } catch {
+    return storedPreserveFormatting({});
+  }
+}
+
+async function readBodyMarkdown(tabId, preserveFormatting) {
   try {
     const results = await chrome.scripting.executeScript({
       target: { tabId },
       func: extractBodyMarkdown,
+      args: [{ preserveFormatting: await readPreserveFormatting(preserveFormatting) }],
       world: "ISOLATED"
     });
     return results?.[0]?.result?.markdown || "";
@@ -89,9 +101,9 @@ async function saveMarkdown({ pdfFilename, sender, metadata, body }) {
   }
 }
 
-async function saveWithPrintDialog(tab, senderName, wantsMarkdown, comment = "") {
+async function saveWithPrintDialog(tab, senderName, wantsMarkdown, comment = "", preserveFormatting) {
   const attachments = await readAttachments(tab.id);
-  const body = wantsMarkdown ? await readBodyMarkdown(tab.id) : "";
+  const body = wantsMarkdown ? await readBodyMarkdown(tab.id, preserveFormatting) : "";
   const startResults = await runStep("readMail", () => chrome.scripting.executeScript({
     target: { tabId: tab.id },
     func: outlookPrintMode,
@@ -133,13 +145,13 @@ async function saveWithPrintDialog(tab, senderName, wantsMarkdown, comment = "")
 // Markdown alone needs no PDF, so nothing is printed and the debugger is never
 // attached: the mail is read from the page, the print copy that reading builds
 // is taken down again, and the file goes straight to the downloads folder.
-async function saveMarkdownOnly(senderName, comment = "") {
+async function saveMarkdownOnly(senderName, comment = "", preserveFormatting) {
   const sender = String(senderName || "").trim();
   if (!sender) throw new Error("差出人名を入力してください。");
   const tab = await runStep("findTab", findOutlookTab);
   if (!tab) throw new Error("このウィンドウで Outlook on the web のメールを開いてください。");
   const attachments = await readAttachments(tab.id);
-  const body = await readBodyMarkdown(tab.id);
+  const body = await readBodyMarkdown(tab.id, preserveFormatting);
   let prepared;
   try {
     const startResults = await runStep("readMail", () => chrome.scripting.executeScript({
@@ -212,9 +224,11 @@ const HANDLERS = {
     // "markdown: true" is what a popup from before the format choice sends.
     const format = normalizeSaveFormat(request.format || (request.markdown === true ? "both" : "pdf"));
     const comment = String(request.comment || "");
+    // Absent from an older popup: the stored setting decides then.
+    const preserveFormatting = typeof request.preserveFormatting === "boolean" ? request.preserveFormatting : undefined;
     return format === "markdown"
-      ? saveMarkdownOnly(request.senderName, comment)
-      : saveCurrentMail(request.senderName, format === "both", comment);
+      ? saveMarkdownOnly(request.senderName, comment, preserveFormatting)
+      : saveCurrentMail(request.senderName, format === "both", comment, preserveFormatting);
   },
   "detect-sender": () => detectSender()
 };
@@ -226,7 +240,7 @@ chrome.runtime.onMessage.addListener((request, _sender, respond) => {
   return true;
 });
 
-async function saveCurrentMail(senderName, wantsMarkdown = false, comment = "") {
+async function saveCurrentMail(senderName, wantsMarkdown = false, comment = "", preserveFormatting) {
   if (!String(senderName || "").trim()) throw new Error("差出人名を入力してください。");
   const tab = await runStep("findTab", findOutlookTab);
   if (!tab) {
@@ -252,10 +266,10 @@ async function saveCurrentMail(senderName, wantsMarkdown = false, comment = "") 
         await chrome.debugger.detach(target).catch(() => {});
         attached = false;
       }
-      return saveWithPrintDialog(tab, senderName.trim(), wantsMarkdown, comment);
+      return saveWithPrintDialog(tab, senderName.trim(), wantsMarkdown, comment, preserveFormatting);
     }
     const attachments = await readAttachments(tab.id);
-    const body = wantsMarkdown ? await readBodyMarkdown(tab.id) : "";
+    const body = wantsMarkdown ? await readBodyMarkdown(tab.id, preserveFormatting) : "";
     const prepared = await runStep("readMail", async () => {
       const evaluated = await chrome.debugger.sendCommand(target, "Runtime.evaluate", {
         expression: buildPrintPageExpression("start", tab.url, attachments.files),

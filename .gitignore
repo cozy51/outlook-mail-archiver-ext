@@ -3,3 +3,5 @@ __pycache__/
 
 # Generated manual (run: ./scripts/build-manual.sh)
 docs/*.pdf
+
+node_modules/

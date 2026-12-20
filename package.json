@@ -2,5 +2,12 @@
   "name": "outlook-mail-pdf-archiver",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node tests/lib.test.mjs" }
+  "scripts": {
+    "test": "node tests/lib.test.mjs && node tests/markdown-format.test.mjs",
+    "test:lib": "node tests/lib.test.mjs",
+    "test:format": "node tests/markdown-format.test.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.50.0"
+  }
 }

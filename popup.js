@@ -1,4 +1,4 @@
-import { describeAttachments, shouldClosePopupAfterSave, normalizeSaveFormat, storedSaveFormat } from "./lib.js";
+import { PRESERVE_FORMATTING_KEY, describeAttachments, shouldClosePopupAfterSave, normalizeSaveFormat, storedPreserveFormatting, storedSaveFormat } from "./lib.js";
 
 const button = document.querySelector("#save");
 const status = document.querySelector("#status");
@@ -9,6 +9,8 @@ const commentInput = document.querySelector("#comment");
 const formatRadios = [...document.querySelectorAll('input[name="format"]')];
 const noCommentCheckbox = document.querySelector("#no-comment");
 const commentHint = document.querySelector("#comment-hint");
+const preserveCheckbox = document.querySelector("#preserve-formatting");
+const preserveHint = document.querySelector("#preserve-hint");
 const FORMAT_KEY = "saveFormat";
 const NO_COMMENT_KEY = "noComment";
 const CLOSE_DELAY_MS = 1200;
@@ -59,6 +61,24 @@ noCommentCheckbox.addEventListener("change", () => {
   cancelAutoSave();
   showNoComment(noCommentCheckbox.checked);
   chrome.storage.local.set({ [NO_COMMENT_KEY]: noCommentCheckbox.checked }).catch(() => {});
+});
+
+// "元メールの文字色・装飾を保持する" applies to the Markdown only; it is on
+// until the user turns it off, and the choice is kept between uses.
+const PRESERVE_HINT_ON = "Markdownに文字色・背景色・太字・斜体・下線・取り消し線を残します。";
+const PRESERVE_HINT_OFF = "従来どおりのMarkdownで保存します(太字以外の装飾は残しません)。";
+function showPreserveFormatting(preserve) {
+  preserveCheckbox.checked = preserve;
+  preserveHint.textContent = preserve ? PRESERVE_HINT_ON : PRESERVE_HINT_OFF;
+}
+showPreserveFormatting(true);
+const preserveLoaded = chrome.storage.local.get(PRESERVE_FORMATTING_KEY)
+  .then(stored => showPreserveFormatting(storedPreserveFormatting(stored)))
+  .catch(() => {});
+preserveCheckbox.addEventListener("change", () => {
+  cancelAutoSave();
+  showPreserveFormatting(preserveCheckbox.checked);
+  chrome.storage.local.set({ [PRESERVE_FORMATTING_KEY]: preserveCheckbox.checked }).catch(() => {});
 });
 
 // The manifest is the single source of truth for the version, so the heading
@@ -113,7 +133,7 @@ pasteButton.addEventListener("click", cancelAutoSave);
 
 // Waits for the sender, since saving needs it; the 0.5 s counts from opening
 // the popup, so a slow detection does not add to the wait.
-Promise.all([detectSender(), noCommentLoaded]).then(() => {
+Promise.all([detectSender(), noCommentLoaded, preserveLoaded]).then(() => {
   if (autoSaveCancelled || !noCommentCheckbox.checked || !senderInput.value.trim()) return;
   status.className = "";
   status.textContent = "コメント不要のため、まもなく自動で保存します…";
@@ -157,7 +177,7 @@ button.addEventListener("click", async () => {
   status.textContent = format === "markdown" ? "Markdown を作成しています…" : "PDF を作成しています…";
   try {
     const comment = noCommentCheckbox.checked ? "" : commentInput.value.trim();
-    const result = await chrome.runtime.sendMessage({ type: "save-current-mail", senderName, comment, format });
+    const result = await chrome.runtime.sendMessage({ type: "save-current-mail", senderName, comment, format, preserveFormatting: preserveCheckbox.checked });
     if (!result.ok) throw new Error(result.error || "保存に失敗しました。");
     const saved = !result.filename ? ""
       : result.printDialog

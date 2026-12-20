@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { buildFilename, senderForFilename, describeAttachments, shouldClosePopupAfterSave, isSupportedOutlookUrl, normalizeSaveFormat, parseMailDate, sanitizeFilenamePart, selectOutlookTab, storedSaveFormat } from "../lib.js";
+import { buildFilename, senderForFilename, describeAttachments, shouldClosePopupAfterSave, isSupportedOutlookUrl, normalizeSaveFormat, parseMailDate, sanitizeFilenamePart, selectOutlookTab, storedPreserveFormatting, storedSaveFormat } from "../lib.js";
 import { attachmentMark, buildMarkdownDocument, extractBodyMarkdown, formatMailDate, markdownDataUrl, markdownFilename } from "../markdown.js";
 import { buildPrintPageExpression } from "../print-page.js";
 import { attachmentLink, attachmentNameBeforeCommand, attachmentNameFrom, attachmentSubjectFrom, listAttachments } from "../attachments.js";
@@ -372,6 +372,14 @@ assert.doesNotMatch(markdownSource, /\bimport\b/);
 assert.match(markdownSource, /safelinks/);
 assert.match(markdownSource, /divRplyFwdMsg/);
 assert.match(markdownSource, /olm-pdf-document/);
+// The formatting setting reaches the page as an argument, not from module scope.
+assert.match(markdownSource, /^function extractBodyMarkdown\(options\)/);
+assert.match(markdownSource, /preserveFormatting === true/);
+// "元メールの文字色・装飾を保持する" starts on and stays off only once turned off.
+assert.equal(storedPreserveFormatting({}), true);
+assert.equal(storedPreserveFormatting(undefined), true);
+assert.equal(storedPreserveFormatting({ preserveFormatting: true }), true);
+assert.equal(storedPreserveFormatting({ preserveFormatting: false }), false);
 
 
 // A comment goes after the received time as another "_" field; an empty one changes nothing.

@@ -24,6 +24,8 @@
     <label class="option"><input type="radio" name="format" value="markdown"><span>Markdown (.md) のみ</span></label>
     <label class="option"><input type="radio" name="format" value="both"><span>両方</span></label>
     <p class="hint">Markdownは「ダウンロード」フォルダーへ自動で保存します。</p>
+    <label class="option"><input id="preserve-formatting" type="checkbox"><span>元メールの文字色・装飾を保持する</span></label>
+    <p class="hint" id="preserve-hint">Markdownに文字色・背景色・太字・斜体・下線・取り消し線を残します。</p>
   </fieldset>
   <button id="save">📩 このメールを PDF 保存</button>
   <p id="status" role="status"></p>

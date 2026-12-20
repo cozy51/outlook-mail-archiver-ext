@@ -126,3 +126,11 @@ export function storedSaveFormat(stored = {}) {
   if (SAVE_FORMATS.includes(stored.saveFormat)) return stored.saveFormat;
   return stored.saveMarkdown === true ? "both" : "pdf";
 }
+
+// "元メールの文字色・装飾を保持する" is on unless the user turned it off, so
+// someone upgrading gets the richer Markdown without visiting the setting.
+export const PRESERVE_FORMATTING_KEY = "preserveFormatting";
+
+export function storedPreserveFormatting(stored = {}) {
+  return stored?.[PRESERVE_FORMATTING_KEY] !== false;
+}
